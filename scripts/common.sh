@@ -17,14 +17,20 @@ EXPECTED_IMG_SIZE=10793779200
 # 想定するベースイメージ
 EXPECTED_VER="maixcam2-2026-05-29-maixpy-v4.12.5"
 
-# Python パッケージの keep リスト（site-packages 直下の名前）
-KEEP_PKGS="maix maixpy maixpy-4.12.5.dist-info axengine axengine-0.1.3.dist-info \
-PIL pillow.libs pillow-12.0.0.dist-info numpy numpy.libs numpy-2.2.6.dist-info \
-yaml _yaml pyyaml-6.0.3.dist-info pip pip-25.3.dist-info \
-setuptools setuptools-80.9.0.dist-info pkg_resources \
-packaging packaging-25.0.dist-info psutil psutil-7.2.1.dist-info \
+# Python パッケージの keep リスト（site-packages 直下の名前。`*` グロブ使用可）
+# requests は settings / app_store の最新版確認・ランタイム取得で使われるため、
+# その必須依存（urllib3 / charset_normalizer / idna / certifi）も含めて保持する。
+# .dist-info はバージョンが変わっても消さないようワイルドカードで指定する。
+KEEP_PKGS="maix maixpy maixpy-*.dist-info axengine axengine-*.dist-info \
+PIL pillow.libs pillow-*.dist-info numpy numpy.libs numpy-*.dist-info \
+yaml _yaml pyyaml-*.dist-info pip pip-*.dist-info \
+setuptools setuptools-*.dist-info pkg_resources \
+packaging packaging-*.dist-info psutil psutil-*.dist-info \
 _distutils_hack distutils-precedence.pth typing_extensions.py \
-typing_extensions-4.15.0.dist-info README.txt"
+typing_extensions-*.dist-info README.txt \
+requests requests-*.dist-info urllib3 urllib3-*.dist-info \
+charset_normalizer charset_normalizer-*.dist-info \
+idna idna-*.dist-info certifi certifi-*.dist-info"
 
 # アプリの keep リスト（/maixapp/apps 直下の名前）
 KEEP_APPS=" launcher settings app_store gen_app_info.py app.info "
@@ -65,3 +71,89 @@ sha256_range() {
 
 # 2026-05-29 ベースイメージの boot_signed.bin のサイズ（B スロット確認用）
 BASE_KERNEL_LEN=8556368
+
+# rootfs マウントポイント内の認証済みランタイム状態を判定する
+# 出力: authenticated <ver> | unauthenticated | fake <reason> | broken <reason>
+# 注意: /usr/lib/libmaixcam_lib.so は /usr/lib/... への絶対シンボリックリンクに
+#       なり得るため、ホスト側ではなくマウント先 ($mnt) 内でリンク先を解決する。
+runtime_status() {
+    local mnt="$1"
+    local ver_file="$mnt/maixapp/maixcam_lib.version"
+    local lib="$mnt/usr/lib/libmaixcam_lib.so"
+    local has_ver=0 ver="" link="" base="" tpath="" rev="" revbase=""
+
+    if [ -L "$ver_file" ] || { [ -e "$ver_file" ] && [ ! -f "$ver_file" ]; }; then
+        printf 'fake maixcam_lib.version が通常ファイルではありません\n'
+        return 0
+    fi
+    if [ -f "$ver_file" ]; then
+        has_ver=1
+        ver=$(tr -d '[:space:]' < "$ver_file" 2>/dev/null || true)
+        if [ -z "$ver" ]; then
+            printf 'broken maixcam_lib.version が空です\n'
+            return 0
+        fi
+    fi
+
+    if [ -L "$lib" ]; then
+        link=$(readlink "$lib")
+        base=$(basename "$link")
+        if [ "$base" = "libmaixcam_lib.so" ]; then
+            printf 'fake libmaixcam_lib.so が自分自身または libmaixcam_lib.so を指しています\n'
+            return 0
+        fi
+        if [ "$has_ver" -eq 1 ] && [ "$base" = "libmaixcam_lib.so.$ver" ]; then
+            if [ "$ver" = "4.12.5" ]; then
+                printf 'fake version=4.12.5 は MaixPy バージョンであり runtime バージョンではありません\n'
+                return 0
+            fi
+            case "$link" in
+                "libmaixcam_lib.so.$ver"|"/usr/lib/libmaixcam_lib.so.$ver"|"./libmaixcam_lib.so.$ver")
+                    ;;
+                *)
+                    printf 'broken libmaixcam_lib.so -> %s は許可外のリンク先です\n' "$link"
+                    return 0 ;;
+            esac
+            tpath="$mnt/usr/lib/libmaixcam_lib.so.$ver"
+            if [ -f "$tpath" ] && [ ! -L "$tpath" ]; then
+                printf 'authenticated %s\n' "$ver"
+                return 0
+            fi
+            printf 'broken libmaixcam_lib.so -> %s の実体が存在しません\n' "$link"
+            return 0
+        fi
+        if [ "$has_ver" -eq 1 ] && [ -L "$mnt/usr/lib/libmaixcam_lib.so.$ver" ]; then
+            rev=$(readlink "$mnt/usr/lib/libmaixcam_lib.so.$ver")
+            revbase=$(basename "$rev")
+            if [ "$revbase" = "libmaixcam_lib.so" ]; then
+                printf 'fake libmaixcam_lib.so.%s が libmaixcam_lib.so への逆リンクです\n' "$ver"
+                return 0
+            fi
+        fi
+        printf 'broken libmaixcam_lib.so -> %s (version=%s)\n' "$link" "${ver:-missing}"
+        return 0
+    fi
+
+    if [ -f "$lib" ]; then
+        if [ "$has_ver" -eq 1 ]; then
+            if [ -L "$mnt/usr/lib/libmaixcam_lib.so.$ver" ]; then
+                rev=$(readlink "$mnt/usr/lib/libmaixcam_lib.so.$ver")
+                revbase=$(basename "$rev")
+                if [ "$revbase" = "libmaixcam_lib.so" ]; then
+                    printf 'fake libmaixcam_lib.so.%s が libmaixcam_lib.so への逆リンクです\n' "$ver"
+                    return 0
+                fi
+            fi
+            printf 'fake maixcam_lib.version=%s があるのに libmaixcam_lib.so が通常ファイルです\n' "$ver"
+            return 0
+        fi
+        printf 'unauthenticated\n'
+        return 0
+    fi
+
+    if [ "$has_ver" -eq 1 ]; then
+        printf 'broken maixcam_lib.version=%s はあるが libmaixcam_lib.so がありません\n' "$ver"
+    else
+        printf 'unauthenticated\n'
+    fi
+}

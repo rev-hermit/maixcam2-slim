@@ -15,6 +15,7 @@
 #   SDK_DIR      SDK の置き場（既定: ~/maix/maix_ax620e_sdk）
 #   OUT_IMG      出力イメージ（既定: out/maixcam2-slim.img）
 #   WIFI_SSID / WIFI_PASS / LOCALE   boot 設定へ書き込む値（任意）
+#   RUNTIME_BACKUP   認証済みランタイムの退避 tar.gz のパス（任意。slim で検証・復元）
 
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -26,7 +27,7 @@ PY := python3
 all: help
 
 help:
-	@sed -n '2,20p' Makefile
+	@sed -n '2,19p' Makefile
 
 check:
 	@bash scripts/00_check_env.sh

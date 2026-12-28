@@ -17,6 +17,33 @@ Flashing can be done on **Windows** (Win32DiskImager, recommended) or
 - **Flashing will completely erase all data on the eMMC.** Back up important files first.
 - Target device is MaixCAM2 (boots from internal eMMC). Do not use `*_sd.img`, which is designed for TF card boot.
 
+### Before Flashing: Back Up the Authenticated Runtime (existing devices)
+
+If the device already has an authenticated runtime (`/maixapp/maixcam_lib.version` exists
+and `/usr/lib/libmaixcam_lib.so` points to `libmaixcam_lib.so.<ver>`), back it up
+**before flashing**. Flashing erases everything.
+
+On the device:
+
+```sh
+cd / && tar -czf /tmp/maixcam2-runtime-backup.tar.gz \
+  maixapp/maixcam_lib.version usr/lib/libmaixcam_lib.so*
+```
+
+Copy the archive to your PC. To restore it into the image at build time, run
+`sudo RUNTIME_BACKUP=/path/to/maixcam2-runtime-backup.tar.gz make slim` on the Linux
+build host before flashing (only `maixapp/maixcam_lib.version` and
+`usr/lib/libmaixcam_lib.so*` are allowed in the archive). Alternatively, copy the archive
+to the device after flashing and restore it with:
+
+```sh
+cd / && tar -xzf /path/to/maixcam2-runtime-backup.tar.gz
+```
+
+The build never fabricates `/maixapp/maixcam_lib.version`; an authenticated runtime is
+preserved or restored, and an unauthenticated image is completed after first boot with
+`install_runtime` (see below).
+
 ### 1. Enter Upgrade Mode
 
 1. Power off the device (disconnect USB cable).
@@ -71,6 +98,25 @@ fw_printenv -n bootsystem
 systemctl --failed
 ```
 
+#### Runtime setup (`libmaixcam_lib`)
+
+If the authenticated runtime was not restored via `RUNTIME_BACKUP`, the image uses the
+official unauthenticated runtime. Install it as follows:
+
+1. Connect to Wi-Fi or another network and confirm DNS and time (`date`).
+2. Run `/maixapp/apps/settings/settings install_runtime`.
+3. Verify:
+
+   ```sh
+   cat /maixapp/maixcam_lib.version
+   ls -la /usr/lib/libmaixcam_lib.so*
+   python3 -c "from maix import sys; print(repr(sys.runtime_version()))"
+   ```
+
+   Expected: a runtime version such as `1.2.5` in `/maixapp/maixcam_lib.version`,
+   a symlink such as `libmaixcam_lib.so -> /usr/lib/libmaixcam_lib.so.1.2.5` matching
+   that version, and a non-empty version string from `sys.runtime_version()`.
+
 ### 6. Recovery Methods
 
 1. **Revert to slot B** (if SSH access is still possible):
@@ -99,6 +145,32 @@ systemctl --failed
 
 - **書き込みを実行すると eMMC の全データが消去されます。** 必要なデータは必ず事前にバックアップしてください。
 - 対象機種は MaixCAM2（内蔵 eMMC 起動）です。`*_sd.img` は TF カード起動専用のため使用しないでください。
+
+### 焼き込み前: 認証済みランタイムの退避（既存の実機）
+
+すでに認証済みランタイムがある実機（`/maixapp/maixcam_lib.version` が存在し、
+`/usr/lib/libmaixcam_lib.so` が `libmaixcam_lib.so.<ver>` へのシンボリックリンクになっている）
+を焼き直す場合は、**書き込み前に**ランタイムを退避してください。書き込みで eMMC の全データが消えます。
+
+実機上で実行:
+
+```sh
+cd / && tar -czf /tmp/maixcam2-runtime-backup.tar.gz \
+  maixapp/maixcam_lib.version usr/lib/libmaixcam_lib.so*
+```
+
+アーカイブを PC へコピーします。ビルド時にイメージへ戻す場合は、Linux ビルドホストで
+書き込み前に `sudo RUNTIME_BACKUP=/path/to/maixcam2-runtime-backup.tar.gz make slim` を実行します
+（アーカイブ内に許可されるのは `maixapp/maixcam_lib.version` と
+`usr/lib/libmaixcam_lib.so*` のみです）。別の方法として、書き込み後にアーカイブを実機へ戻し、
+以下で復元できます:
+
+```sh
+cd / && tar -xzf /path/to/maixcam2-runtime-backup.tar.gz
+```
+
+ビルドスクリプトは `/maixapp/maixcam_lib.version` を偽装生成しません。認証済みランタイムは
+保護または復元され、未認証イメージは初回起動後に `install_runtime` で導入します（下記参照）。
 
 ### 1. アップグレードモードへの移行
 
@@ -153,6 +225,25 @@ uname -a
 fw_printenv -n bootsystem
 systemctl --failed
 ```
+
+#### ランタイムの導入（`libmaixcam_lib`）
+
+`RUNTIME_BACKUP` で認証済みランタイムを復元しなかった場合、イメージは公式の未認証
+ランタイムのまま起動します。以下の手順で導入してください:
+
+1. Wi-Fi 等でインターネットに接続し、DNS と時刻（`date`）を確認する
+2. `/maixapp/apps/settings/settings install_runtime` を実行する
+3. 以下で検証する:
+
+   ```sh
+   cat /maixapp/maixcam_lib.version
+   ls -la /usr/lib/libmaixcam_lib.so*
+   python3 -c "from maix import sys; print(repr(sys.runtime_version()))"
+   ```
+
+   正常例: `/maixapp/maixcam_lib.version` に `1.2.5` 等のバージョンが入り、
+   `libmaixcam_lib.so -> /usr/lib/libmaixcam_lib.so.1.2.5` のようにバージョンと一致した
+   シンボリックリンクが張られ、`sys.runtime_version()` が空でないバージョン文字列を返す。
 
 ### 6. 起動トラブル時の復旧
 

@@ -27,7 +27,7 @@ with **much less boot-time log noise**.
 | Free space after `resize2fs` (29 GB eMMC) | — | **~26 GB** |
 | Apps | 46 installed | `settings` / `app_store` (+ `launcher` shell) |
 | AI models | 4.39 GB | 0 (`/root/models` emptied) |
-| Python packages | 2.0 GB / 231 | 135 MB / 28 |
+| Python packages | 2.0 GB / 231 | ~140 MB / 38 |
 | Kernel | 2026-05-29 | **HEAD + log-noise reduction patch** |
 | Boot-time dmesg | ~888 lines | **~510 lines** |
 
@@ -79,6 +79,8 @@ Retained components:
 - `launcher` / `settings` / `app_store`
 - `maix`, `maixpy`, `axengine`, `PIL`, `numpy`, `yaml`, `pip`, `setuptools`,
   `packaging`, `psutil`, `typing_extensions`, `pkg_resources`
+- `requests` and its dependencies (`urllib3`, `charset_normalizer`, `idna`,
+  `certifi`) — required for runtime installation and network access in Settings / App Store
 - `/maixapp/share/font` (required for CJK / Japanese font rendering)
 
 ### Requirements
@@ -117,6 +119,8 @@ export TC_DIR=$HOME/opt/gcc-arm-9.2-2019.12-x86_64-aarch64-none-linux-gnu
 make check          # verify build environment (ext4 magic, tools, disk space)
 sudo make prepare   # copy official image into out/ (needs root, chowns back to you)
 sudo make slim      # remove demo apps, models, and heavy packages (needs root)
+# Optional when re-flashing an already authenticated device:
+# sudo RUNTIME_BACKUP=/path/to/maixcam2-runtime-backup.tar.gz make slim
 sudo make patch     # apply system configs, scripts, and boot parameters (needs root)
 make kernel         # fetch SDK -> kernel HEAD -> patch -> build -> sign (no root)
 sudo make write-kernel   # write compiled kernel to p14 (slot A)
@@ -154,6 +158,53 @@ winget install Win32diskimager.win32diskimager
 ```sh
 resize2fs /dev/mmcblk0p17      # grow rootfs to full 29 GB eMMC capacity
 df -h /
+```
+
+#### Runtime (`libmaixcam_lib`)
+
+The official base image ships only the unauthenticated `/usr/lib/libmaixcam_lib.so`
+and no `/maixapp/maixcam_lib.version`. The build does **not** fabricate that file.
+`20_slim_rootfs.sh` preserves an already authenticated runtime, restores one from
+`RUNTIME_BACKUP` when specified, or leaves the official unauthenticated runtime as-is.
+
+For an unauthenticated image, run the following after first boot:
+
+1. Connect to the internet (Wi-Fi, etc.) and confirm DNS and time (`date`).
+2. Run `/maixapp/apps/settings/settings install_runtime`.
+3. Verify:
+
+   ```sh
+   cat /maixapp/maixcam_lib.version
+   ls -la /usr/lib/libmaixcam_lib.so*
+   python3 -c "from maix import sys; print(repr(sys.runtime_version()))"
+   ```
+
+   Expect a runtime version such as `1.2.5` in the file, a symlink such as
+   `libmaixcam_lib.so -> /usr/lib/libmaixcam_lib.so.1.2.5`, and a non-empty
+   version string from `sys.runtime_version()`.
+
+##### Runtime backup and restore
+
+Before re-flashing a device that already has an authenticated runtime, back it up on the device:
+
+```sh
+cd / && tar -czf /tmp/maixcam2-runtime-backup.tar.gz \
+  maixapp/maixcam_lib.version usr/lib/libmaixcam_lib.so*
+```
+
+Copy the archive to the build host and pass it to `make slim`:
+
+```bash
+sudo RUNTIME_BACKUP=/path/to/maixcam2-runtime-backup.tar.gz make slim
+```
+
+`20_slim_rootfs.sh` validates the archive (only `maixapp/maixcam_lib.version` and
+`usr/lib/libmaixcam_lib.so*` are allowed; absolute paths and `..` are rejected),
+checks the version, symlink target, and real library file, and restores them into
+the rootfs. Alternatively, restore on the device after flashing:
+
+```sh
+cd / && tar -xzf /path/to/maixcam2-runtime-backup.tar.gz
 ```
 
 Optional Wi-Fi configuration at build time:
@@ -194,7 +245,7 @@ base kernel and serves as a boot fallback.
 | `etc/systemd/journald.conf.d/99-maixcam2.conf` | Caps journal log size (256 MB max, 1 week retention). |
 | `etc/systemd/system/launcher.service.d/restart.conf` | Adds `Restart=always` for launcher resilience. |
 | `maixapp/apps/app.info` | Prunes launcher app registration to `app_store` and `settings`. |
-| (generated) `/maixapp/maixcam_lib.version` | Generates missing runtime version file, preventing the "Runtime not installed" launcher warning. |
+| (build step) runtime files | `20_slim_rootfs.sh` never generates `/maixapp/maixcam_lib.version`; it preserves an authenticated runtime, restores one from `RUNTIME_BACKUP` after validation, or leaves the official unauthenticated runtime for first-boot `install_runtime`. |
 
 #### Kernel (`patches/kernel/`)
 
@@ -272,7 +323,7 @@ Sipeed MaixCAM2 の**公式イメージを最小化**し、**最新カーネル*
 | `resize2fs` 後の空き容量（29GB eMMC） | — | **空き 約 26 GB** |
 | アプリ数 | 46 個 | `settings` / `app_store`（+ `launcher` シェル） |
 | AI モデル | 4.39 GB | 0（`/root/models` を空に） |
-| Python パッケージ | 2.0 GB / 231 個 | 135 MB / 28 個 |
+| Python パッケージ | 2.0 GB / 231 個 | 約 140 MB / 38 個 |
 | カーネル | 2026-05-29 | **HEAD + ログ抑制パッチ** |
 | 起動時 dmesg ログ行数 | 約 888 行 | **約 510 行** |
 
@@ -323,6 +374,8 @@ NPU 推論。基本システムはそのまま保持し、追加の肥大化要�
 - `launcher` / `settings` / `app_store`
 - `maix`、`maixpy`、`axengine`、`PIL`、`numpy`、`yaml`、`pip`、`setuptools`、
   `packaging`、`psutil`、`typing_extensions`、`pkg_resources`
+- `requests` とその依存（`urllib3`、`charset_normalizer`、`idna`、`certifi`）
+  — Settings / App Store のランタイム導入・通信に必要
 - `/maixapp/share/font`（日本語・CJK フォント表示に必須）
 
 ### 動作要件
@@ -361,6 +414,8 @@ export TC_DIR=$HOME/opt/gcc-arm-9.2-2019.12-x86_64-aarch64-none-linux-gnu
 make check          # 環境確認（ext4 マジック、必要ツール、空き容量）
 sudo make prepare   # 公式イメージを out/ へコピー（要 root。所有者は呼び出し元へ戻す）
 sudo make slim      # デモアプリ・モデル・不要パッケージの削除（要 root）
+# 認証済みの実機を焼き直す場合は退避したランタイムを渡す:
+# sudo RUNTIME_BACKUP=/path/to/maixcam2-runtime-backup.tar.gz make slim
 sudo make patch     # 設定ファイル・スクリプト・boot 設定の適用（要 root）
 make kernel         # SDK 取得 → カーネル HEAD 更新 → パッチ適用 → ビルド → 署名（root 不要）
 sudo make write-kernel   # ビルドしたカーネルを p14（A スロット）へ書き込み
@@ -398,6 +453,53 @@ winget install Win32diskimager.win32diskimager
 ```sh
 resize2fs /dev/mmcblk0p17      # rootfs を 29 GB 全域に拡張
 df -h /
+```
+
+#### ランタイム（`libmaixcam_lib`）
+
+公式ベースイメージは未認証の `/usr/lib/libmaixcam_lib.so` のみを同梱し、
+`/maixapp/maixcam_lib.version` を持ちません。本ビルドはそのファイルを偽装生成しません。
+`20_slim_rootfs.sh` は、既に認証済みのランタイムがあれば保護し、`RUNTIME_BACKUP` が
+指定されていれば検証して復元し、それ以外は公式の未認証ランタイムをそのまま残します。
+
+未認証イメージでは、初回起動後に以下を実行します:
+
+1. Wi-Fi 等でインターネットに接続し、DNS と時刻（`date`）を確認する
+2. `/maixapp/apps/settings/settings install_runtime` を実行する
+3. 以下で検証する:
+
+   ```sh
+   cat /maixapp/maixcam_lib.version
+   ls -la /usr/lib/libmaixcam_lib.so*
+   python3 -c "from maix import sys; print(repr(sys.runtime_version()))"
+   ```
+
+   ファイルに `1.2.5` 等のランタイムバージョンが入り、
+   `libmaixcam_lib.so -> /usr/lib/libmaixcam_lib.so.1.2.5` のようなリンクが張られ、
+   `sys.runtime_version()` が空でないバージョン文字列を返せば正常です。
+
+##### 認証済みランタイムの退避・復元
+
+認証済みの実機を焼き直す前に、実機上でランタイムを退避します:
+
+```sh
+cd / && tar -czf /tmp/maixcam2-runtime-backup.tar.gz \
+  maixapp/maixcam_lib.version usr/lib/libmaixcam_lib.so*
+```
+
+アーカイブをビルドホストへコピーし、`make slim` に渡します:
+
+```bash
+sudo RUNTIME_BACKUP=/path/to/maixcam2-runtime-backup.tar.gz make slim
+```
+
+`20_slim_rootfs.sh` はアーカイブ内のパス（`maixapp/maixcam_lib.version` と
+`usr/lib/libmaixcam_lib.so*` のみ許可。絶対パスや `..` は拒否）を検証し、
+バージョン・シンボリックリンク先・実体ファイルを確認したうえで rootfs へ復元します。
+焼き込み後に実機上で復元する場合は以下を実行します:
+
+```sh
+cd / && tar -xzf /path/to/maixcam2-runtime-backup.tar.gz
 ```
 
 ビルド時に Wi-Fi や言語を設定する場合（環境変数指定）:
@@ -438,7 +540,7 @@ export LOCALE=ja
 | `etc/systemd/journald.conf.d/99-maixcam2.conf` | systemd ジャーナルログの上限設定（最大 256MB、保持期間 1 週間）。 |
 | `etc/systemd/system/launcher.service.d/restart.conf` | ランチャーの自動再起動設定（`Restart=always`）。 |
 | `maixapp/apps/app.info` | ランチャーの登録アプリを `app_store` と `settings` のみに整理。 |
-| （自動生成）`/maixapp/maixcam_lib.version` | ベンダーイメージで欠落しているバージョンファイルを補完し、ランチャーの「Runtime not installed」誤表示を防止。 |
+| （ビルド処理）ランタイムファイル | `20_slim_rootfs.sh` は `/maixapp/maixcam_lib.version` を偽装生成しない。認証済みランタイムを保護し、`RUNTIME_BACKUP` 指定時は検証後に復元し、未認証なら公式ベースのまま初回起動時の `install_runtime` に委ねる。 |
 
 #### カーネル（`patches/kernel/`）
 

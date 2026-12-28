@@ -76,6 +76,36 @@ sudo make verify    # Verify resulting image integrity
 
 > `make kernel` clones the SDK; the initial run downloads several GB and takes 10+ minutes. Set `SDK_DIR` to reuse an existing checkout.
 
+#### Runtime and Python packages
+
+Python package pruning keeps `requests` and its required dependencies
+(`urllib3`, `charset_normalizer`, `idna`, `certifi`) so Settings / App Store can query
+updates and run `install_runtime` over the network. `20_slim_rootfs.sh` never generates
+`/maixapp/maixcam_lib.version` or versioned library symlinks by faking them; instead it
+preserves an already authenticated runtime, restores one from `RUNTIME_BACKUP` when
+provided, or leaves the official unauthenticated runtime for first-boot `install_runtime`.
+
+On an authenticated device, back up the runtime before re-flashing:
+
+```sh
+cd / && tar -czf /tmp/maixcam2-runtime-backup.tar.gz \
+  maixapp/maixcam_lib.version usr/lib/libmaixcam_lib.so*
+```
+
+Restore it at build time with:
+
+```bash
+sudo RUNTIME_BACKUP=/path/to/maixcam2-runtime-backup.tar.gz make slim
+```
+
+The archive is validated (only `maixapp/maixcam_lib.version` and
+`usr/lib/libmaixcam_lib.so*` are allowed; absolute paths and `..` are rejected) before
+being restored. Without a backup, after first boot connect to the network, check time
+(`date`), run `/maixapp/apps/settings/settings install_runtime`, and verify with
+`cat /maixapp/maixcam_lib.version`, `ls -la /usr/lib/libmaixcam_lib.so*`, and
+`python3 -c "from maix import sys; print(repr(sys.runtime_version()))"`.
+See [FLASH.md](FLASH.md) for the flashing-time backup/restore and verification steps.
+
 Output file:
 
 ```text
@@ -103,7 +133,7 @@ This board does **not** use standard MBR/GPT partitioning. Partitions are define
 | `mount: already mounted` | Previous run terminated unexpectedly. Run `losetup -a` -> `losetup -d <loop>` and `umount`. |
 | `site-packages not found` | Different Python version installed in rootfs (script expects Python 3.13). |
 | Kernel build fails: missing `initramfs_rootfs.cpio` | The project prepare step did not run. `make kernel` runs it automatically; for manual builds, run `make -C build/projects/<project> p=<project> prepare` first. |
-| Screen displays `Runtime not installed` | Missing `/maixapp/maixcam_lib.version`. Run `20_slim_rootfs.sh` to generate it. |
+| Screen displays `Runtime not installed` | The official base image ships the unauthenticated runtime, and `20_slim_rootfs.sh` does not fake `/maixapp/maixcam_lib.version`. Restore a backed-up runtime via `RUNTIME_BACKUP=...` or on-device `tar -xzf`, or after first boot confirm network/DNS/time (`date`) and run `/maixapp/apps/settings/settings install_runtime`. Verify with `cat /maixapp/maixcam_lib.version`, `ls -la /usr/lib/libmaixcam_lib.so*`, and `python3 -c "from maix import sys; print(repr(sys.runtime_version()))"`. |
 
 ---
 
@@ -178,6 +208,36 @@ sudo make verify    # 成果物イメージの検証
 
 > 初回の `make kernel` は SDK のクローンで数 GB のダウンロードが発生し、10 分以上かかります。既存の SDK がある場合は `SDK_DIR` を指定することで再利用できます。
 
+#### ランタイムと Python パッケージ
+
+Python パッケージ削減では、Settings / App Store が更新確認とネットワーク経由の
+`install_runtime` を行えるよう、`requests` とその必須依存（`urllib3`、
+`charset_normalizer`、`idna`、`certifi`）を保持します。`20_slim_rootfs.sh` は
+`/maixapp/maixcam_lib.version` やバージョン付きライブラリリンクを偽装生成せず、
+認証済みランタイムがあれば保護し、`RUNTIME_BACKUP` が指定されれば検証して復元し、
+未認証なら公式ベースのまま初回起動時の `install_runtime` に委ねます。
+
+認証済みの実機を焼き直す前に、実機上でランタイムを退避します:
+
+```sh
+cd / && tar -czf /tmp/maixcam2-runtime-backup.tar.gz \
+  maixapp/maixcam_lib.version usr/lib/libmaixcam_lib.so*
+```
+
+ビルド時に復元する場合:
+
+```bash
+sudo RUNTIME_BACKUP=/path/to/maixcam2-runtime-backup.tar.gz make slim
+```
+
+アーカイブは展開前に検証されます（`maixapp/maixcam_lib.version` と
+`usr/lib/libmaixcam_lib.so*` のみ許可。絶対パスや `..` は拒否）。退避がない場合は、
+初回起動後にネットワークへ接続して時刻（`date`）を確認し、
+`/maixapp/apps/settings/settings install_runtime` を実行します。検証は
+`cat /maixapp/maixcam_lib.version`、`ls -la /usr/lib/libmaixcam_lib.so*`、
+`python3 -c "from maix import sys; print(repr(sys.runtime_version()))"` で行います。
+書き込み時の退避・復元と検証手順の詳細は [FLASH.md](FLASH.md) を参照してください。
+
 出力ファイル:
 
 ```text
@@ -205,4 +265,4 @@ out/maixcam2-slim.img
 | `mount: マウント済みです` | 前回の処理が異常終了しています。`losetup -a` で確認後、`losetup -d` および `umount` を実行してください。 |
 | `site-packages が見つかりません` | rootfs 内の Python バージョン違いです（本スクリプトは Python 3.13 前提）。 |
 | カーネルビルドで `initramfs_rootfs.cpio` が無い | プロジェクト prepare が未実行です。`make kernel` は自動で実行します。手動ビルドの場合は先に `make -C build/projects/<project> p=<project> prepare` を実行してください。 |
-| 画面に `Runtime not installed` と表示される | `/maixapp/maixcam_lib.version` が存在しません。`20_slim_rootfs.sh` で生成されます。 |
+| 画面に `Runtime not installed` と表示される | 公式ベースは未認証ランタイムであり、`20_slim_rootfs.sh` は `/maixapp/maixcam_lib.version` を偽装生成しません。退避済みランタイムを `RUNTIME_BACKUP=...` または実機上の `tar -xzf` で復元するか、初回起動後にネットワーク・DNS・時刻（`date`）を確認して `/maixapp/apps/settings/settings install_runtime` を実行してください。`cat /maixapp/maixcam_lib.version`、`ls -la /usr/lib/libmaixcam_lib.so*`、`python3 -c "from maix import sys; print(repr(sys.runtime_version()))"` で検証できます。 |
