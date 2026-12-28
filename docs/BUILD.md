@@ -126,7 +126,8 @@ This board does **not** use standard MBR/GPT partitioning. Partitions are define
 | 17 | rootfs (ext4) | 291,241,984 | 10,502,537,216 |
 
 `50_write_kernel.sh` writes to p14 (kernel slot A) and p12 (DTB slot A), installs the
-built modules into `/soc/ko` and `/lib/modules/4.19.125/extra`, and runs `depmod -b`.
+built modules into `/soc/ko` only (keeping `/lib/modules/4.19.125/extra` empty so
+`systemd-udevd` never autoloads `ax_cmm.ko` without `cmmpool`), and runs `depmod -b`.
 p13 (DTB slot B) and p15 (kernel slot B) preserve the vendor base image as a fallback.
 
 ### 7. Troubleshooting
@@ -262,8 +263,9 @@ out/maixcam2-slim.img
 | 17 | rootfs (ext4) | 291,241,984 | 10,502,537,216 |
 
 `50_write_kernel.sh` は p14（カーネル A スロット）と p12（DTB A スロット）へ書き込み、
-rootfs の `/soc/ko` と `/lib/modules/4.19.125/extra` へモジュールを配置して `depmod -b` を
-実行します。p13（DTB B スロット）と p15（カーネル B スロット）はベースイメージのまま残るため、
+rootfs の `/soc/ko` のみへモジュールを配置して `/lib/modules/4.19.125` の `depmod -b` を
+実行します（`systemd-udevd` が `ax_cmm.ko` 等を引数なしで自動ロードしてパニックするのを防ぐため
+`/lib/modules/4.19.125/extra` へは配置しません）。p13（DTB B スロット）と p15（カーネル B スロット）はベースイメージのまま残るため、
 起動障害時のフォールバックとして利用できます。
 
 ### 7. トラブルシューティング

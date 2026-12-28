@@ -115,7 +115,13 @@ unit_installed_in_rootfs() {
     return 1
 }
 
-# rootfs の /soc/ko/*.ko を /lib/modules/$KVER/extra へ同期し depmod を生成する
+# /lib/modules/$KVER の depmod メタデータを生成する（/soc/ko/*.ko は extra へ入れない）
+# 注意: /soc/ko/*.ko（特に ax_cmm.ko 等）を /lib/modules/$KVER/extra へ置いて depmod すると、
+#       modules.alias / modules.dep 経由で systemd-udevd が /etc/rc.local (auto_load_all_drv.sh)
+#       より先に ax_cmm.ko を必須引数 (cmmpool=...) なしで自動ロードし、NULL ポインタ参照で
+#       カーネルパニック・ブートループを引き起こす。
+#       /soc/ko/*.ko は公式設計どおり /soc/ko のみに置き、/lib/modules/$KVER は
+#       modules.order / modules.builtin のみで depmod を生成する。
 sync_lib_modules_and_depmod() {
     local mnt="$1"
     local mod_dir="$mnt/lib/modules/$KVER"
@@ -125,22 +131,24 @@ sync_lib_modules_and_depmod() {
     require_cmd depmod
     [ -d "$mnt/soc/ko" ] || die "/soc/ko が見つかりません: $mnt/soc/ko"
 
-    mkdir -p "$extra_dir"
-    rm -f "$extra_dir"/*.ko
     for f in "$mnt"/soc/ko/*.ko; do
         [ -f "$f" ] || continue
-        install -m 644 "$f" "$extra_dir/$(basename "$f")"
         ko_count=$((ko_count + 1))
     done
     [ "$ko_count" -gt 0 ] || die "/soc/ko に .ko が 1 つもありません"
+
+    mkdir -p "$mod_dir"
+    # 過去の extra/*.ko が残っていれば除去して udev 自動ロードを防ぐ
+    rm -f "$extra_dir"/*.ko 2>/dev/null || true
+    rmdir "$extra_dir" 2>/dev/null || true
 
     # modules.order / modules.builtin が無ければ空ファイルを用意して depmod の警告を抑える
     [ -f "$mod_dir/modules.order" ] || : > "$mod_dir/modules.order"
     [ -f "$mod_dir/modules.builtin" ] || : > "$mod_dir/modules.builtin"
 
     depmod -b "$mnt" "$KVER"
-    [ -s "$mod_dir/modules.dep" ] || die "depmod 後に modules.dep が空または未生成です: $mod_dir/modules.dep"
-    info "/lib/modules/$KVER に $ko_count 個の .ko を配置し depmod を完了"
+    [ -f "$mod_dir/modules.dep" ] || die "depmod 後に modules.dep が未生成です: $mod_dir/modules.dep"
+    info "/soc/ko の $ko_count 個を維持し、/lib/modules/$KVER の depmod を完了（extra なし）"
 }
 
 # rootfs マウントポイント内の認証済みランタイム状態を判定する

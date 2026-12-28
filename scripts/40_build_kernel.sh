@@ -89,7 +89,7 @@ info "out/boot_signed.bin と out/${PROJECT}_signed.dtb にコピーしました
 
 log "カーネルモジュールをステージング ($DEFAULT_MODULES_DIR)"
 rm -rf "$DEFAULT_MODULES_DIR"
-mkdir -p "$DEFAULT_MODULES_DIR/soc" "$DEFAULT_MODULES_DIR/lib/modules/$KVER/extra"
+mkdir -p "$DEFAULT_MODULES_DIR/soc" "$DEFAULT_MODULES_DIR/lib/modules/$KVER"
 
 # 1) カーネルツリー由来の再ビルド済み .ko（パッチ対象を含む）
 for ko in $EXPECTED_INTREE_KO; do
@@ -119,7 +119,9 @@ if [ -d "$OUT_BASE/rootfs/soc/ko" ]; then
     done
 fi
 
-# 3) /lib/modules/$KVER 向けのコピーと vermagic 検証
+# 3) vermagic 検証と modules.order / modules.builtin のステージング
+# 注意: /soc/ko/*.ko は auto_load_all_drv.sh / wifi.sh が引数付き insmod で読むため、
+#       /lib/modules/$KVER/extra へはコピーしない（udev 自動ロードによる ax_cmm パニック防止）。
 require_cmd modinfo
 ko_count=0
 for f in "$DEFAULT_MODULES_DIR"/soc/*.ko; do
@@ -130,7 +132,6 @@ for f in "$DEFAULT_MODULES_DIR"/soc/*.ko; do
         "$KVER "*) ;;
         *) die "vermagic 不一致: $(basename "$f") -> '$vm' (expected prefix '$KVER ')" ;;
     esac
-    install -m 644 "$f" "$DEFAULT_MODULES_DIR/lib/modules/$KVER/extra/$(basename "$f")"
 done
 [ "$ko_count" -gt 0 ] || die "ステージされた .ko が 0 件です"
 for mf in modules.order modules.builtin; do

@@ -111,16 +111,29 @@ else
 fi
 
 MOD_DEP="$MNT/lib/modules/$KVER/modules.dep"
-if [ ! -s "$MOD_DEP" ]; then
-    fail "/lib/modules/$KVER/modules.dep が存在しないか空です"
+MOD_ALIAS="$MNT/lib/modules/$KVER/modules.alias"
+if [ ! -f "$MOD_DEP" ] || [ ! -f "$MOD_ALIAS" ]; then
+    fail "/lib/modules/$KVER/modules.dep または modules.alias が存在しません"
 else
-    for req_mod in aic8800_fdrv.ko hynitron_touch.ko ax_sys.ko; do
-        if ! grep -q "$req_mod" "$MOD_DEP"; then
-            fail "modules.dep に $req_mod が含まれていません"
+    # /soc/ko 由来モジュールを /lib/modules/$KVER/extra へ置くと udev が ax_cmm 等を
+    # 引数なしで自動ロードしてカーネルパニックを起こすため、混入を禁止する
+    extra_kos=$(find "$MNT/lib/modules/$KVER/extra" -type f -name '*.ko' 2>/dev/null || true)
+    if [ -n "$extra_kos" ]; then
+        fail "/lib/modules/$KVER/extra に .ko が残存しています（udev 誤ロードによるブートループ原因）: $extra_kos"
+    fi
+    for f in "$MNT"/soc/ko/*.ko; do
+        [ -f "$f" ] || continue
+        base=$(basename "$f" .ko)
+        alt="${base//-/_}"
+        if grep -qE "(^|[[:space:]/])(${base}|${alt})(\.ko)?(:|[[:space:]]|$)" "$MOD_DEP"; then
+            fail "modules.dep に /soc/ko 由来モジュールが混入しています: $base"
+        fi
+        if grep -qE "(^|[[:space:]])(${base}|${alt})([[:space:]]|$)" "$MOD_ALIAS"; then
+            fail "modules.alias に /soc/ko 由来モジュールが混入しています: $base"
         fi
     done
     if depmod -n -b "$MNT" "$KVER" >/dev/null 2>&1; then
-        info "depmod 検証 OK: $(wc -l < "$MOD_DEP") エントリ ($MOD_DEP)"
+        info "depmod 検証 OK: /soc/ko 由来モジュールの modules.dep/alias 混入なし ($(wc -l < "$MOD_DEP") エントリ)"
     else
         fail "depmod -n -b \"$MNT\" $KVER が失敗しました"
     fi

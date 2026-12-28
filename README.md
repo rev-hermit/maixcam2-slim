@@ -230,8 +230,9 @@ U-Boot's `blkdevparts` parameter, fixing byte offsets within the `.img` file.
 | 17 | rootfs (ext4) | 291,241,984 | 10,502,537,216 |
 
 `50_write_kernel.sh` writes the built kernel to p14 (slot A), writes the signed DTB
-to p12 (slot A), installs the matching kernel modules to `/soc/ko` and
-`/lib/modules/4.19.125/extra`, and runs `depmod -b`. p13 (DTB slot B) and p15
+to p12 (slot A), installs the matching kernel modules to `/soc/ko` only (never into
+`/lib/modules/4.19.125/extra`, so `systemd-udevd` cannot autoload `ax_cmm.ko` without
+its `cmmpool` argument), and runs `depmod -b` on `/lib/modules/4.19.125`. p13 (DTB slot B) and p15
 (kernel slot B) preserve the vendor base image and serve as a boot fallback.
 
 ### Patches
@@ -530,8 +531,9 @@ export LOCALE=ja
 | 17 | rootfs (ext4) | 291,241,984 | 10,502,537,216 |
 
 `50_write_kernel.sh` は p14（カーネル A スロット）と p12（DTB A スロット）へ書き込み、
-rootfs (p17) の `/soc/ko` と `/lib/modules/4.19.125/extra` へ対応カーネルモジュールを
-配置して `depmod -b` を実行します。p13（DTB B スロット）と p15（カーネル B スロット）は
+rootfs (p17) の `/soc/ko` のみへ対応カーネルモジュールを配置して `/lib/modules/4.19.125` の
+`depmod -b` を実行します（`/soc/ko` 由来モジュールは `auto_load_all_drv.sh` 等が引数付き
+`insmod` で読み込むため `/lib/modules/4.19.125/extra` へは入れません）。p13（DTB B スロット）と p15（カーネル B スロット）は
 ベースイメージのまま残るため、起動障害時のフォールバックとして利用できます。
 
 ### パッチ内容
