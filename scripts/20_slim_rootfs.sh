@@ -218,15 +218,38 @@ else
     esac
 fi
 
-# ---------- 7. 不要 unit の無効化 ----------
-log "不要な systemd unit を無効化"
-for u in isc-dhcp-server isc-dhcp-server6 networkd-dispatcher \
-         e2scrub_reap e2scrub_all.timer motd-news.timer \
-         apt-daily.timer apt-daily-upgrade.timer; do
-    systemctl --root="$MNT" disable "$u" 2>/dev/null && info "disabled $u" || info "skip $u"
+# ---------- 7. 不要 unit の無効化・マスク ----------
+log "不要な systemd unit を無効化・マスク"
+require_cmd systemctl
+for u in $DISABLED_UNITS; do
+    if ! unit_installed_in_rootfs "$MNT" "$u"; then
+        info "skip (not installed) $u"
+        continue
+    fi
+    # static unit は disable で非ゼロになるため best-effort とし、残存リンク削除 + mask で確実に止める
+    systemctl --root="$MNT" disable "$u" >/dev/null 2>&1 || true
+    rm -f "$MNT"/etc/systemd/system/*.wants/"$u" \
+          "$MNT"/lib/systemd/system/*.wants/"$u" \
+          "$MNT"/usr/lib/systemd/system/*.wants/"$u" 2>/dev/null || true
+    base="${u%.service}"
+    if [ "$u" != "$base" ]; then
+        rm -f "$MNT"/etc/rc*.d/S*"$base" 2>/dev/null || true
+    fi
+    mkdir -p "$MNT/etc/systemd/system"
+    ln -sfn /dev/null "$MNT/etc/systemd/system/$u"
+    info "masked $u"
 done
+if [ -f "$MNT/etc/default/motd-news" ]; then
+    sed -i 's/^ENABLED=.*/ENABLED=0/' "$MNT/etc/default/motd-news"
+    grep -q '^ENABLED=' "$MNT/etc/default/motd-news" || echo 'ENABLED=0' >> "$MNT/etc/default/motd-news"
+    info "disabled /etc/default/motd-news (ENABLED=0)"
+fi
 
-# ---------- 8. ログ・キャッシュ整理 ----------
+# ---------- 8. /lib/modules/$KVER の同期と depmod ----------
+log "カーネルモジュールの depmod 準備 (/lib/modules/$KVER)"
+sync_lib_modules_and_depmod "$MNT"
+
+# ---------- 9. ログ・キャッシュ整理 ----------
 log "journal / apt キャッシュを整理"
 rm -rf "$MNT"/var/log/journal/* 2>/dev/null || true
 rm -f "$MNT"/var/cache/apt/archives/*.deb 2>/dev/null || true

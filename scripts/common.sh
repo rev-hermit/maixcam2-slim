@@ -2,14 +2,41 @@
 # 共通設定・ヘルパー
 set -euo pipefail
 
+# depmod / modinfo / e2fsck / losetup 等が /sbin・/usr/sbin にある環境へ備える
+export PATH="$PATH:/sbin:/usr/sbin"
+
 # MaixCAM2 (AX630C eMMC) の固定レイアウト（U-Boot の blkdevparts 由来）
 #   この基板は MBR/GPT ではなく、U-Boot がパーティションを定義している
-ROOT_OFF=291241984      # rootfs (p17)
-ROOT_SIZE=10502537216
+DTB_OFF=20709376        # dtb A (p12, 1MiB)
+DTB_SIZE=1048576
+DTB_B_OFF=21757952      # dtb B (p13, 1MiB)
+DTB_B_SIZE=1048576
+KERNEL_OFF=22806528     # kernel A (p14, 64MiB)
+KERNEL_SIZE=67108864
+KERNEL_B_OFF=89915392   # kernel B (p15, 64MiB)
 BOOT_OFF=157024256      # boot (p16, FAT32)
 BOOT_SIZE=134217728
-KERNEL_OFF=22806528     # kernel A (p14)
-KERNEL_B_OFF=89915392   # kernel B (p15)
+ROOT_OFF=291241984      # rootfs (p17)
+ROOT_SIZE=10502537216
+
+# SDK プロジェクト・カーネルバージョン・既定の生成物パス
+PROJECT_NAME="AX630C_emmc_arm64_k419_sipeed_maixcam2"
+KVER="4.19.125"
+DEFAULT_DTB_BIN="out/${PROJECT_NAME}_signed.dtb"
+DEFAULT_MODULES_DIR="out/modules"
+
+# カーネルツリーから再ビルドされる .ko（ログ抑制パッチ対象を含む）
+EXPECTED_INTREE_KO="aic8800_bsp.ko aic8800_btlpm.ko aic8800_fdrv.ko cw2015_battery.ko hynitron_touch.ko rtc-pcf8563.ko"
+# AXERA 私有ドライバの中核 .ko（検証対象）
+EXPECTED_AXERA_KO="ax_sys.ko ax_cmm.ko ax_pool.ko ax_base.ko ax_npu.ko ax_vo.ko"
+
+# 無効化・マスク対象の不要 systemd unit 一覧
+DISABLED_UNITS="isc-dhcp-server.service isc-dhcp-server6.service \
+networkd-dispatcher.service \
+e2scrub_reap.service e2scrub_all.service e2scrub_all.timer \
+motd-news.service motd-news.timer \
+apt-daily.service apt-daily.timer \
+apt-daily-upgrade.service apt-daily-upgrade.timer"
 
 # ベースイメージ（2026-05-29 / MaixPy 4.12.5）の総サイズ
 EXPECTED_IMG_SIZE=10793779200
@@ -71,6 +98,50 @@ sha256_range() {
 
 # 2026-05-29 ベースイメージの boot_signed.bin のサイズ（B スロット確認用）
 BASE_KERNEL_LEN=8556368
+
+# rootfs 内に指定 systemd unit（または対応する SysV init script）が存在するか判定する
+# （/etc/systemd/system/$u の /dev/null シンボリックリンク自体はインストール済みとみなさない）
+unit_installed_in_rootfs() {
+    local mnt="$1" u="$2"
+    local base="${u%.service}"
+    [ -e "$mnt/lib/systemd/system/$u" ] && return 0
+    [ -e "$mnt/usr/lib/systemd/system/$u" ] && return 0
+    if [ -e "$mnt/etc/systemd/system/$u" ] && [ "$(readlink "$mnt/etc/systemd/system/$u" 2>/dev/null || true)" != "/dev/null" ]; then
+        return 0
+    fi
+    if [ "$u" != "$base" ] && [ -e "$mnt/etc/init.d/$base" ]; then
+        return 0
+    fi
+    return 1
+}
+
+# rootfs の /soc/ko/*.ko を /lib/modules/$KVER/extra へ同期し depmod を生成する
+sync_lib_modules_and_depmod() {
+    local mnt="$1"
+    local mod_dir="$mnt/lib/modules/$KVER"
+    local extra_dir="$mod_dir/extra"
+    local ko_count=0 f
+
+    require_cmd depmod
+    [ -d "$mnt/soc/ko" ] || die "/soc/ko が見つかりません: $mnt/soc/ko"
+
+    mkdir -p "$extra_dir"
+    rm -f "$extra_dir"/*.ko
+    for f in "$mnt"/soc/ko/*.ko; do
+        [ -f "$f" ] || continue
+        install -m 644 "$f" "$extra_dir/$(basename "$f")"
+        ko_count=$((ko_count + 1))
+    done
+    [ "$ko_count" -gt 0 ] || die "/soc/ko に .ko が 1 つもありません"
+
+    # modules.order / modules.builtin が無ければ空ファイルを用意して depmod の警告を抑える
+    [ -f "$mod_dir/modules.order" ] || : > "$mod_dir/modules.order"
+    [ -f "$mod_dir/modules.builtin" ] || : > "$mod_dir/modules.builtin"
+
+    depmod -b "$mnt" "$KVER"
+    [ -s "$mod_dir/modules.dep" ] || die "depmod 後に modules.dep が空または未生成です: $mod_dir/modules.dep"
+    info "/lib/modules/$KVER に $ko_count 個の .ko を配置し depmod を完了"
+}
 
 # rootfs マウントポイント内の認証済みランタイム状態を判定する
 # 出力: authenticated <ver> | unauthenticated | fake <reason> | broken <reason>

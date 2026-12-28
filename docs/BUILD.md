@@ -64,8 +64,8 @@ sudo make prepare   # Copy base image to out/ (root; ownership returned to you)
 sudo make slim      # Remove demo apps, models, and unnecessary packages (root)
 sudo make patch     # Apply configs, scripts, and boot partition settings (root)
 make kernel         # Clone SDK -> update kernel to HEAD -> patch -> build -> sign
-sudo make write-kernel   # Write compiled kernel to p14 (slot A)
-sudo make verify    # Verify resulting image integrity
+sudo make write-kernel   # Write compiled kernel (p14), DTB (p12), and modules + depmod (root)
+sudo make verify    # Verify resulting image integrity (slots, modules, depmod, masked units, runtime)
 ```
 
 > **Only the image-editing steps need root.**
@@ -118,12 +118,16 @@ This board does **not** use standard MBR/GPT partitioning. Partitions are define
 
 | # | Name | Offset (bytes) | Size (bytes) |
 |---|---|---:|---:|
+| 12 | dtb (A) | 20,709,376 | 1,048,576 |
+| 13 | dtb_b (B) | 21,757,952 | 1,048,576 |
 | 14 | kernel (A) | 22,806,528 | 67,108,864 |
 | 15 | kernel_b (B) | 89,915,392 | 67,108,864 |
 | 16 | boot (FAT32) | 157,024,256 | 134,217,728 |
 | 17 | rootfs (ext4) | 291,241,984 | 10,502,537,216 |
 
-`50_write_kernel.sh` writes only to p14 (slot A). p15 (slot B) preserves the vendor base kernel as a reliable fallback.
+`50_write_kernel.sh` writes to p14 (kernel slot A) and p12 (DTB slot A), installs the
+built modules into `/soc/ko` and `/lib/modules/4.19.125/extra`, and runs `depmod -b`.
+p13 (DTB slot B) and p15 (kernel slot B) preserve the vendor base image as a fallback.
 
 ### 7. Troubleshooting
 
@@ -196,8 +200,8 @@ sudo make prepare   # 公式イメージを out/ へコピー（要 root。所�
 sudo make slim      # デモアプリ・モデル・不要パッケージの削除（要 root）
 sudo make patch     # 設定ファイル・スクリプト・boot 設定の適用（要 root）
 make kernel         # SDK 取得 → カーネル HEAD 更新 → パッチ適用 → ビルド → 署名（root 不要）
-sudo make write-kernel   # ビルドしたカーネルを p14（A スロット）へ書き込み
-sudo make verify    # 成果物イメージの検証
+sudo make write-kernel   # ビルドしたカーネル(p14)・DTB(p12)・モジュール(/soc/ko + /lib/modules + depmod)を反映（要 root）
+sudo make verify    # 成果物イメージの検証（スロット・モジュール・depmod・不要 unit マスク・ランタイム）
 ```
 
 > **root が必要なのはイメージを編集する処理だけです。**
@@ -250,12 +254,17 @@ out/maixcam2-slim.img
 
 | # | 名前 | オフセット (B) | サイズ (B) |
 |---|---|---:|---:|
+| 12 | dtb (A) | 20,709,376 | 1,048,576 |
+| 13 | dtb_b (B) | 21,757,952 | 1,048,576 |
 | 14 | kernel (A) | 22,806,528 | 67,108,864 |
 | 15 | kernel_b (B) | 89,915,392 | 67,108,864 |
 | 16 | boot (FAT32) | 157,024,256 | 134,217,728 |
 | 17 | rootfs (ext4) | 291,241,984 | 10,502,537,216 |
 
-`50_write_kernel.sh` は p14（A スロット）のみに書き込みます。p15（B スロット）はベースイメージのカーネルがそのまま残るため、起動障害時のフォールバックとして利用できます。
+`50_write_kernel.sh` は p14（カーネル A スロット）と p12（DTB A スロット）へ書き込み、
+rootfs の `/soc/ko` と `/lib/modules/4.19.125/extra` へモジュールを配置して `depmod -b` を
+実行します。p13（DTB B スロット）と p15（カーネル B スロット）はベースイメージのまま残るため、
+起動障害時のフォールバックとして利用できます。
 
 ### 7. トラブルシューティング
 

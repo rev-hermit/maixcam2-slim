@@ -6,8 +6,10 @@ cd "$(dirname "$0")/.."
 source scripts/common.sh
 
 SDK_DIR=${SDK_DIR:-$HOME/maix/maix_ax620e_sdk}
-PROJECT=AX630C_emmc_arm64_k419_sipeed_maixcam2
+PROJECT=${PROJECT:-$PROJECT_NAME}
 OUT_BASE=$SDK_DIR/build/out/$PROJECT
+KOBJ_DIR=$OUT_BASE/objs/kernel/linux/linux-$KVER
+OSDRV_KO_DIR=$SDK_DIR/kernel/osdrv/out/arm64_glibc_linux-$KVER/ko
 SDK_URL=https://github.com/sipeed/maix_ax620e_sdk
 KERNEL_URL=https://github.com/sipeed/maix_ax620e_sdk_kernel.git
 
@@ -70,8 +72,71 @@ log "署名（boot_signed.bin / _signed.dtb）"
 make -C "$SDK_DIR/kernel/linux" p=$PROJECT install
 
 log "生成物"
-ls -l "$OUT_BASE/images/boot_signed.bin" "$OUT_BASE/images/${PROJECT}_signed.dtb"
-sha256sum "$OUT_BASE/images/boot_signed.bin" "$OUT_BASE/images/${PROJECT}_signed.dtb"
+KERNEL_OUT="$OUT_BASE/images/boot_signed.bin"
+DTB_OUT="$OUT_BASE/images/${PROJECT}_signed.dtb"
+[ -f "$KERNEL_OUT" ] || die "boot_signed.bin が見つかりません: $KERNEL_OUT"
+[ -f "$DTB_OUT" ] || die "署名済み DTB が見つかりません: $DTB_OUT"
+
+dtb_sz=$(stat -c %s "$DTB_OUT")
+[ "$dtb_sz" -le "$DTB_SIZE" ] || die "DTB が p12 のサイズ (1MiB) を超えています: $dtb_sz"
+
+ls -l "$KERNEL_OUT" "$DTB_OUT"
+sha256sum "$KERNEL_OUT" "$DTB_OUT"
 mkdir -p out
-cp -f "$OUT_BASE/images/boot_signed.bin" out/boot_signed.bin
-info "out/boot_signed.bin にコピーしました"
+cp -f "$KERNEL_OUT" out/boot_signed.bin
+cp -f "$DTB_OUT" "out/${PROJECT}_signed.dtb"
+info "out/boot_signed.bin と out/${PROJECT}_signed.dtb にコピーしました"
+
+log "カーネルモジュールをステージング ($DEFAULT_MODULES_DIR)"
+rm -rf "$DEFAULT_MODULES_DIR"
+mkdir -p "$DEFAULT_MODULES_DIR/soc" "$DEFAULT_MODULES_DIR/lib/modules/$KVER/extra"
+
+# 1) カーネルツリー由来の再ビルド済み .ko（パッチ対象を含む）
+for ko in $EXPECTED_INTREE_KO; do
+    found=$(find "$KOBJ_DIR" -type f -name "$ko" 2>/dev/null | head -n 1 || true)
+    [ -n "$found" ] || die "再ビルド済みモジュールが見つかりません: $ko (in $KOBJ_DIR)"
+    install -m 644 "$found" "$DEFAULT_MODULES_DIR/soc/$ko"
+    info "staged (in-tree) $ko"
+done
+
+# 2) AXERA 私有ドライバ .ko（既存の再ビルド済み .ko は上書きしない）
+if [ -d "$OSDRV_KO_DIR" ]; then
+    for f in "$OSDRV_KO_DIR"/*.ko; do
+        [ -f "$f" ] || continue
+        name=$(basename "$f")
+        if [ ! -f "$DEFAULT_MODULES_DIR/soc/$name" ]; then
+            install -m 644 "$f" "$DEFAULT_MODULES_DIR/soc/$name"
+        fi
+    done
+fi
+if [ -d "$OUT_BASE/rootfs/soc/ko" ]; then
+    for f in "$OUT_BASE/rootfs/soc/ko"/*.ko; do
+        [ -f "$f" ] || continue
+        name=$(basename "$f")
+        if [ ! -f "$DEFAULT_MODULES_DIR/soc/$name" ]; then
+            install -m 644 "$f" "$DEFAULT_MODULES_DIR/soc/$name"
+        fi
+    done
+fi
+
+# 3) /lib/modules/$KVER 向けのコピーと vermagic 検証
+require_cmd modinfo
+ko_count=0
+for f in "$DEFAULT_MODULES_DIR"/soc/*.ko; do
+    [ -f "$f" ] || continue
+    ko_count=$((ko_count + 1))
+    vm=$(modinfo -F vermagic "$f" 2>/dev/null || true)
+    case "$vm" in
+        "$KVER "*) ;;
+        *) die "vermagic 不一致: $(basename "$f") -> '$vm' (expected prefix '$KVER ')" ;;
+    esac
+    install -m 644 "$f" "$DEFAULT_MODULES_DIR/lib/modules/$KVER/extra/$(basename "$f")"
+done
+[ "$ko_count" -gt 0 ] || die "ステージされた .ko が 0 件です"
+for mf in modules.order modules.builtin; do
+    if [ -f "$KOBJ_DIR/$mf" ]; then
+        install -m 644 "$KOBJ_DIR/$mf" "$DEFAULT_MODULES_DIR/lib/modules/$KVER/$mf"
+    fi
+done
+(cd "$DEFAULT_MODULES_DIR/soc" && sha256sum *.ko > ../SHA256SUMS)
+info "合計 $ko_count 個の .ko をステージングしました（全件 vermagic=$KVER* 確認済み）"

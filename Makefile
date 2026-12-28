@@ -4,10 +4,10 @@
 #   sudo make prepare 公式イメージを out/ にコピー（要 root）
 #   sudo make slim    rootfs を最小化（要 root）
 #   sudo make patch   rootfs / boot へパッチ適用（要 root）
-#   make kernel       カーネルをビルド（SDK 取得 + パッチ + 署名）※ root 不要
-#   sudo make write-kernel ビルドしたカーネルを p14 へ書き込み（要 root）
+#   make kernel       カーネル・DTB・モジュールをビルド（SDK 取得 + パッチ + 署名）※ root 不要
+#   sudo make write-kernel ビルドしたカーネル(p14)・DTB(p12)・モジュール(/soc/ko + /lib/modules + depmod)を反映（要 root）
 #   sudo make verify  成果物を検証（要 root）
-#   sudo make image   prepare + slim + patch + (kernel があれば) write-kernel（要 root）
+#   sudo make image   prepare + slim + patch + (kernel/DTB/modules があれば) write-kernel（要 root）
 #
 # 環境変数:
 #   SRC_IMG      公式 .img のパス（必須）
@@ -51,9 +51,11 @@ verify:
 	@bash scripts/90_verify_image.sh
 
 image: prepare slim patch
-	@if [ -f out/boot_signed.bin ]; then bash scripts/50_write_kernel.sh; else \
-	  echo ""; echo "NOTE: out/boot_signed.bin が無いので rootfs のみのイメージになります"; \
-	  echo "      make kernel && make write-kernel でカーネルを差し替えられます"; fi
+	@if [ -f out/boot_signed.bin ] && [ -f out/AX630C_emmc_arm64_k419_sipeed_maixcam2_signed.dtb ] && [ -d out/modules/soc ]; then \
+	  bash scripts/50_write_kernel.sh; \
+	else \
+	  echo ""; echo "NOTE: out/boot_signed.bin・DTB・modules が揃っていないため rootfs のみのイメージになります"; \
+	  echo "      make kernel && sudo make write-kernel でカーネル(p14)・DTB(p12)・モジュールを反映できます"; fi
 
 clean:
 	@rm -rf out
